@@ -123,7 +123,30 @@
 
   // ---------- card view ----------
   let curLetter = 'A', idx = 0, deck = [];
-  function buildDeck(L) { deck = [{ type: 'letter', L }].concat(usable(L).map(w => ({ type: 'word', L, w }))); }
+  function shuffled(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  // Word cards are shuffled on each entry into a letter, never repeating the previous visit's order;
+  // the letter card stays first. keepOrder reuses the current visit's order (e.g. after a cloud refresh).
+  const lastOrder = {};
+  function buildDeck(L, keepOrder) {
+    let ws = usable(L);
+    if (keepOrder) {
+      const rank = new Map(deck.filter(d => d.type === 'word').map((d, i) => [d.w.en, i]));
+      const at = (w) => (rank.has(w.en) ? rank.get(w.en) : rank.size);
+      ws = ws.slice().sort((a, b) => at(a) - at(b));
+    } else {
+      const key = (list) => list.map(w => w.en).join('\n');
+      const distinct = new Set(ws.map(w => w.en)).size > 1;
+      let next = shuffled(ws);
+      for (let tries = 0; distinct && tries < 20 && key(next) === lastOrder[L]; tries++) next = shuffled(ws);
+      ws = next;
+    }
+    lastOrder[L] = ws.map(w => w.en).join('\n');
+    deck = [{ type: 'letter', L }].concat(ws.map(w => ({ type: 'word', L, w })));
+  }
   function openLetter(L, startAtEnd) {
     curLetter = L; buildDeck(L); idx = startAtEnd ? deck.length - 1 : 0;
     stopTalking(); show('cards'); drawCard();
@@ -393,8 +416,11 @@
     if ($('home').classList.contains('active')) renderHome();
     if ($('settings').classList.contains('active')) { renderPicker(); renderEditor(); }
     if ($('cards').classList.contains('active')) {
-      buildDeck(curLetter);
-      if (idx >= deck.length) idx = Math.max(0, deck.length - 1);
+      const cur = deck[idx];
+      buildDeck(curLetter, true);
+      const same = cur && cur.type === 'word' ? deck.findIndex(d => d.type === 'word' && d.w.en === cur.w.en) : -1;
+      if (same >= 0) idx = same;
+      else if (idx >= deck.length) idx = Math.max(0, deck.length - 1);
       drawCard();
     }
     if ($('print').classList.contains('active')) renderPrint();
@@ -562,6 +588,7 @@
   // debug/test hook
   window.ABC = {
     openLetter, openSettings, openPrint, go, getWords: () => words,
+    deck: () => ({ idx, cards: deck.map(d => (d.type === 'word' ? d.w.en : d.L)) }),
     sync: () => ({ status: syncStatus, dirty: meta.dirty, conflict: !!conflict, lastSyncedAt: meta.lastSyncedAt, email: session && session.user && session.user.email })
   };
 })();
